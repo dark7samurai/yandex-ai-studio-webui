@@ -1,0 +1,12 @@
+# секреты — никогда не коммитим
+yandex_api_key.txt
+folder_id.txt
+.env
+
+# результаты генераций
+results/
+
+# python
+__pycache__/
+*.py[cod]
+.venv/

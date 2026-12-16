@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>YandexART — конструктор команды</title>
+<style>
+  body { font-family: "Segoe UI", sans-serif; background:#1e1e2e; color:#e6e6e6; max-width: 800px; margin: 0 auto; padding: 24px; }
+  h1 { font-size: 1.4em; color:#f5c2e7; }
+  label { display:block; margin-top: 16px; font-weight: 600; }
+  textarea, select, input[type=text] { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #585b70; background:#313244; color:#e6e6e6; font-size: 1em; box-sizing: border-box; }
+  textarea { min-height: 100px; resize: vertical; }
+  .cmd { background:#11111b; border:1px solid #585b70; border-radius: 8px; padding: 12px; font-family: Consolas, monospace; font-size: 0.95em; margin-top: 16px; word-break: break-all; white-space: pre-wrap; }
+  button { margin-top: 12px; padding: 12px 20px; border-radius: 8px; border: none; background:#cba6f7; color:#11111b; font-size: 1em; font-weight: 700; cursor: pointer; }
+  button:hover { background:#b48ead; }
+  .hint { color:#a6adc8; font-size: 0.9em; margin-top: 6px; }
+  .note { margin-top: 20px; padding: 12px; background:#313244; border-radius: 8px; font-size: 0.9em; }
+  .row { display:flex; gap:12px; align-items:center; }
+</style>
+</head>
+<body>
+<h1>YandexART — конструктор команды</h1>
+
+<label for="prompt">Промпт:</label>
+<textarea id="prompt" placeholder="Опиши картинку..."></textarea>
+
+<label for="size">Разрешение:</label>
+<select id="size">
+  <optgroup label="Вертикальные">
+    <option value="768x1280" selected>768x1280 — стандарт вертикаль (3:4)</option>
+    <option value="720x1280">720x1280 — 9:16 телефон/сторис</option>
+    <option value="1024x1536">1024x1536 — крупный вертикаль (2:3)</option>
+    <option value="800x1200">800x1200 — обложка (2:3)</option>
+    <option value="576x1024">576x1024 — узкий вертикаль</option>
+  </optgroup>
+  <optgroup label="Квадрат">
+    <option value="1024x1024">1024x1024 — квадрат</option>
+  </optgroup>
+  <optgroup label="Горизонтальные">
+    <option value="1280x768">1280x768 — горизонталь</option>
+    <option value="1536x1024">1536x1024 — крупная (3:2)</option>
+    <option value="1920x1080">1920x1080 — 16:9 баннер</option>
+  </optgroup>
+  <optgroup label="Свой размер">
+    <option value="custom">Свой (впиши ниже)</option>
+  </optgroup>
+</select>
+<input type="text" id="customSize" placeholder="свой размер, например 900x1600" style="display:none;margin-top:8px;">
+
+<label for="folderPath">Папка проекта (сохраняется в браузере):</label>
+<input type="text" id="folderPath" placeholder="C:\YandexAIStudio">
+
+<div class="cmd" id="cmd"></div>
+<button id="copyBtn">Скопировать команду</button>
+<div class="hint" id="hint">Пиши промпт — команда собирается сама. Вставь её в консоль (правая кнопка мыши) и жми Enter.</div>
+
+<div class="note">
+  <b>Как пользоваться:</b><br>
+  1. Укажи папку проекта (один раз, запомнится).<br>
+  2. Впиши промпт, выбери разрешение.<br>
+  3. «Скопировать команду» → вставить в консоль → Enter.<br>
+  4. Картинка появится в папке <code>results</code> внутри твоей папки проекта.<br><br>
+  <b>Перед первым запуском</b> рядом со скриптом <code>generate_art.py</code> должны лежать:
+  <code>yandex_api_key.txt</code> (ключ) и <code>folder_id.txt</code> (ID каталога, b1g...).
+</div>
+
+<script>
+const promptEl = document.getElementById('prompt');
+const sizeEl = document.getElementById('size');
+const customEl = document.getElementById('customSize');
+const folderEl = document.getElementById('folderPath');
+const cmdEl = document.getElementById('cmd');
+const copyBtn = document.getElementById('copyBtn');
+
+const savedFolder = localStorage.getItem('artFolder') || 'C:\\YandexAIStudio';
+folderEl.value = savedFolder;
+
+function currentSize() {
+  return sizeEl.value === 'custom' ? customEl.value.trim() || '768x1280' : sizeEl.value;
+}
+
+function buildCmd() {
+  const p = (promptEl.value || '').trim().replace(/"/g, '\u201c');
+  const s = currentSize();
+  const f = (folderEl.value || '').trim() || 'C:\\YandexAIStudio';
+  const base = `cd /d "${f}\\"`;
+  if (!p) { cmdEl.textContent = base; return; }
+  cmdEl.textContent = `${base} && python generate_art.py "${p}" ${s}`;
+}
+
+folderEl.addEventListener('input', () => {
+  localStorage.setItem('artFolder', folderEl.value);
+  buildCmd();
+});
+sizeEl.addEventListener('change', () => {
+  customEl.style.display = sizeEl.value === 'custom' ? 'block' : 'none';
+  buildCmd();
+});
+promptEl.addEventListener('input', buildCmd);
+customEl.addEventListener('input', buildCmd);
+buildCmd();
+
+copyBtn.addEventListener('click', async () => {
+  const text = cmdEl.textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    copyBtn.textContent = 'Скопировано!';
+  } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    copyBtn.textContent = 'Скопировано!';
+  }
+  setTimeout(() => copyBtn.textContent = 'Скопировать команду', 1500);
+});
+</script>
+</body>
+</html>
