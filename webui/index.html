@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>YandexART WebUI</title>
+<style>
+  body { font-family: "Segoe UI", sans-serif; background:#1e1e2e; color:#e6e6e6; max-width: 720px; margin: 0 auto; padding: 20px; }
+  h1 { font-size: 1.3em; color:#f5c2e7; }
+  label { display:block; margin-top: 14px; font-weight: 600; }
+  textarea, select, input[type=text] { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #585b70; background:#313244; color:#e6e6e6; font-size: 1em; box-sizing: border-box; }
+  textarea { min-height: 90px; resize: vertical; }
+  button { margin-top: 14px; padding: 14px 24px; border-radius: 8px; border: none; background:#cba6f7; color:#11111b; font-size: 1.05em; font-weight: 700; cursor: pointer; }
+  button:hover { background:#b48ead; }
+  button:disabled { background:#585b70; color:#a6adc8; cursor: wait; }
+  .settings { margin-top: 18px; padding: 14px; background:#313244; border-radius: 8px; }
+  .status { margin-top: 12px; min-height: 1.5em; color:#a6adc8; }
+  .status.error { color:#f38ba8; }
+  .status.ok { color:#a6e3a1; }
+  #result img { max-width: 100%; border-radius: 8px; margin-top: 14px; display: block; }
+  a.dl { display:inline-block; margin-top:8px; color:#89b4fa; }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; color:#a6adc8; }
+</style>
+</head>
+<body>
+<h1>YandexART WebUI</h1>
+<p style="color:#a6adc8;font-size:0.9em">Ключ хранится ТОЛЬКО в твоём браузере (localStorage) — на сервере его нет, сервер ничего не хранит.</p>
+
+<div class="settings">
+  <label for="apiKey">API-ключ Yandex Cloud (Api-Key):</label>
+  <input type="text" id="apiKey" placeholder="AQVN...">
+  <label for="folderId">folder_id каталога (b1g...):</label>
+  <input type="text" id="folderId" placeholder="b1g...">
+  <label for="proxyUrl">Адрес прокси (Cloudflare Worker URL):</label>
+  <input type="text" id="proxyUrl" placeholder="https://yandexart-proxy.твой-аккаунт.workers.dev/">
+  <details>
+    <summary>Что это и зачем прокси</summary>
+    <p style="font-size:0.9em;color:#a6adc8">
+      Браузеры блокируют прямые запросы к Yandex API с чужих сайтов (CORS-политика Яндекса).
+      Прокси — это маленький код на Cloudflare Worker, который просто пересылает твой запрос
+      в Яндекс и обратно. Он НЕ хранит твой ключ: ключ передаётся с каждым запросом из браузера.
+      Как поднять прокси — см. README в репозитории.
+    </p>
+  </details>
+</div>
+
+<label for="prompt">Промпт:</label>
+<textarea id="prompt" placeholder="Опиши картинку..."></textarea>
+
+<label for="size">Разрешение:</label>
+<select id="size">
+  <optgroup label="Вертикальные">
+    <option value="768x1280" selected>768x1280 — стандарт вертикаль (3:4)</option>
+    <option value="720x1280">720x1280 — 9:16 телефон/сторис</option>
+    <option value="1024x1536">1024x1536 — крупный вертикаль (2:3)</option>
+    <option value="800x1200">800x1200 — обложка (2:3)</option>
+    <option value="576x1024">576x1024 — узкий вертикаль</option>
+  </optgroup>
+  <optgroup label="Квадрат">
+    <option value="1024x1024">1024x1024 — квадрат</option>
+  </optgroup>
+  <optgroup label="Горизонтальные">
+    <option value="1280x768">1280x768 — горизонталь</option>
+    <option value="1536x1024">1536x1024 — крупная (3:2)</option>
+    <option value="1920x1080">1920x1080 — 16:9 баннер</option>
+  </optgroup>
+</select>
+
+<button id="goBtn">Сгенерировать (2,23 ₽)</button>
+<div class="status" id="status"></div>
+<div id="result"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const apiKeyEl = $('apiKey'), folderIdEl = $('folderId'), proxyEl = $('proxyUrl');
+const promptEl = $('prompt'), sizeEl = $('size'), statusEl = $('status'), resultEl = $('result'), goBtn = $('goBtn');
+
+// восстановить сохранённые настройки
+['apiKey','folderId','proxyUrl','prompt','size'].forEach(k => {
+  const v = localStorage.getItem('yart_' + k);
+  if (v !== null && $(k)) { if (k === 'size') $(k).value = v; else $(k).value = v; }
+});
+['apiKey','folderId','proxyUrl','prompt','size'].forEach(k => {
+  $(k).addEventListener('input', () => localStorage.setItem('yart_' + k, $(k).value));
+  $(k).addEventListener('change', () => localStorage.setItem('yart_' + k, $(k).value));
+});
+
+function setStatus(text, cls) {
+  statusEl.textContent = text;
+  statusEl.className = 'status ' + (cls || '');
+}
+
+async function directTry(payload, headers) {
+  // сначала пробуем прямой запрос (вдруг CORS у Яндекса открыт)
+  const r = await fetch('https://ai.api.cloud.yandex.net/v1/images/generations', {
+    method: 'POST', headers, body: JSON.stringify(payload)
+  });
+  return r;
+}
+
+async function generate() {
+  const key = apiKeyEl.value.trim();
+  const fid = folderIdEl.value.trim();
+  const proxy = proxyEl.value.trim().replace(/\/+$/, '');
+  const prompt = promptEl.value.trim();
+  const size = sizeEl.value;
+
+  if (!key) return setStatus('Впиши API-ключ', 'error');
+  if (!fid) return setStatus('Впиши folder_id', 'error');
+  if (!prompt) return setStatus('Впиши промпт', 'error');
+
+  goBtn.disabled = true;
+  setStatus('Генерация... (это занимает 15–60 секунд)');
+  resultEl.innerHTML = '';
+
+  const payload = { model: `art://${fid}/aliceai-image-art-3.0`, prompt, size };
+  const headers = { 'Authorization': 'Api-Key ' + key, 'Content-Type': 'application/json' };
+
+  try {
+    let r;
+    try {
+      r = await directTry(payload, headers);
+    } catch (e) {
+      // CORS заблокировал прямой запрос — идём через прокси
+      if (!proxy) {
+        setStatus('Прямой запрос заблокирован (CORS). Укажи адрес прокси в настройках выше.', 'error');
+        goBtn.disabled = false;
+        return;
+      }
+      r = await fetch(proxy, { method: 'POST', headers, body: JSON.stringify(payload) });
+    }
+
+    if (r.status !== 200) {
+      let msg = 'HTTP ' + r.status;
+      try { const j = await r.json(); msg += ': ' + (j.message || JSON.stringify(j)).slice(0, 200); } catch(e){}
+      setStatus('Ошибка API: ' + msg, 'error');
+      goBtn.disabled = false;
+      return;
+    }
+
+    const data = await r.json();
+    let b64 = null;
+    if (Array.isArray(data.data) && data.data.length) {
+      b64 = data.data[0].b64_json || data.data[0].image;
+    }
+    if (!b64) b64 = data.b64_json || data.image;
+
+    if (!b64) {
+      setStatus('API вернул 200, но картинки в ответе нет', 'error');
+      goBtn.disabled = false;
+      return;
+    }
+
+    const src = 'data:image/jpeg;base64,' + b64;
+    resultEl.innerHTML = `<img src="${src}" alt="Результат"> <a class="dl" href="${src}" download="yandexart_${Date.now()}.jpg" target="_blank">Скачать картинку</a>`;
+    setStatus('Готово!', 'ok');
+    goBtn.disabled = false;
+  } catch (e) {
+    setStatus('Сетевая ошибка: ' + e.message, 'error');
+    goBtn.disabled = false;
+  }
+}
+
+goBtn.addEventListener('click', generate);
+</script>
+</body>
+</html>
